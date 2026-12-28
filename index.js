@@ -17,7 +17,7 @@ import { saveSettingsDebounced } from '../../../../script.js';
 
 const MODULE_NAME = 'tavern-flow';
 const EXT_VERSION = '0.1.0';
-const EXT_BUILD = 1;
+const EXT_BUILD = 2;
 
 const defaultSettings = Object.freeze({
     enabled: true,
@@ -40,6 +40,7 @@ const state = {
     observed: new WeakSet(),
     pausedMedia: new WeakMap(),
     rafId: 0,
+    statsTimer: 0,
     ready: false,
 };
 
@@ -210,6 +211,10 @@ function applySettings() {
     state.ready = true;
 }
 
+/**
+ * Только подхватить новые сообщения (после смены чата / подгрузки истории).
+ * Не читает DOM всего чата, чтобы не тормозить кадр в момент прихода сообщения.
+ */
 function scheduleRefresh() {
     if (state.rafId) return;
     state.rafId = requestAnimationFrame(() => {
@@ -220,19 +225,39 @@ function scheduleRefresh() {
             ensureObservers();
             scanMessages();
         }
-        updateStats();
+        scheduleStats();
     });
+}
+
+/**
+ * Статистику в панели обновляем редко и только если панель реально открыта.
+ * Иначе обход DOM (querySelectorAll('*')) на каждом событии ST давал бы
+ * заметный лаг, особенно когда в этот же момент играют эффекты Magic Aura.
+ */
+function scheduleStats(delay = 250) {
+    if (state.statsTimer) return;
+    state.statsTimer = setTimeout(() => {
+        state.statsTimer = 0;
+        updateStats();
+    }, delay);
+}
+
+function cancelPendingStats() {
+    if (state.statsTimer) {
+        clearTimeout(state.statsTimer);
+        state.statsTimer = 0;
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Диагностика
 // ---------------------------------------------------------------------------
 
-function collectStats() {
+function collectStats({ light = false } = {}) {
     const chat = getChatEl();
     const messages = getMessageEls();
     const offscreen = messages.filter(m => m.classList.contains(OFFSCREEN_CLASS)).length;
-    const domNodes = chat ? chat.querySelectorAll('*').length : 0;
+    const domNodes = light ? null : (chat ? chat.querySelectorAll('*').length : 0);
     const memory = performance.memory;
     return {
         enabled: !!getSettings().enabled,
@@ -252,6 +277,8 @@ function collectStats() {
 function renderStats() {
     const el = document.getElementById('tp_stats');
     if (!el) return;
+    // Панель закрыта (inline-drawer) или настройки не открыты — не тратим кадр на обход DOM.
+    if (el.offsetParent === null) return;
     const s = collectStats();
     const heap = s.heapMB == null ? 'n/a' : `${s.heapMB} MB`;
     el.textContent =
@@ -471,6 +498,12 @@ function bindUi() {
     bench?.addEventListener('click', () => {
         runBenchmarkFromUi().catch(err => console.error('Tavern Flow: benchmark failed', err));
     });
+
+    // При открытии панели — обновить статистику, которая не считалась, пока она была скрыта.
+    document.querySelector('.tavern-flow-settings .inline-drawer-header')?.addEventListener('click', () => {
+        cancelPendingStats();
+        setTimeout(updateStats, 80);
+    });
 }
 
 function mountSettings() {
@@ -495,9 +528,11 @@ function wireEvents() {
         const ctx = getContext();
         const { eventSource, eventTypes } = ctx || {};
         if (!eventSource || !eventTypes) return;
-        const interesting = [
-            'CHAT_CHANGED',
-            'MORE_MESSAGES_LOADED',
+        // Полный перескан нужен только при смене чата/подгрузке истории.
+        // Новые/удалённые .mes в текущем чате и так ловит MutationObserver.
+        const rescanEvents = ['CHAT_CHANGED', 'MORE_MESSAGES_LOADED'];
+        // Остальные события лишь обновляют счётчики (и то только при открытой панели).
+        const statsEvents = [
             'MESSAGE_RECEIVED',
             'MESSAGE_SENT',
             'MESSAGE_EDITED',
@@ -509,12 +544,14 @@ function wireEvents() {
             'MESSAGE_FILE_EMBEDDED',
         ];
         const seen = new Set();
-        for (const name of interesting) {
+        const on = (name, handler) => {
             const evt = eventTypes[name];
-            if (!evt || seen.has(evt)) continue;
+            if (!evt || seen.has(evt)) return;
             seen.add(evt);
-            eventSource.on(evt, scheduleRefresh);
-        }
+            eventSource.on(evt, handler);
+        };
+        for (const name of rescanEvents) on(name, scheduleRefresh);
+        for (const name of statsEvents) on(name, () => scheduleStats());
     } catch (err) {
         console.warn('Tavern Flow: не удалось подписаться на события', err);
     }
