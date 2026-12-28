@@ -1,0 +1,13 @@
+{
+  "display_name": "✦ TAVERN FLOW ✦",
+  "loading_order": 500,
+  "requires": [],
+  "optional": [],
+  "dependencies": [],
+  "js": "index.js",
+  "css": "style.css",
+  "author": "Selena",
+  "version": "0.1.0",
+  "homePage": "https://github.com/satsvi97/tavern-flow",
+  "auto_update": false
+}
