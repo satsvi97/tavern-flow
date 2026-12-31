@@ -59,3 +59,144 @@ body.tavern-flow-on.tavern-flow-pause #chat > .mes.tavern-flow-offscreen *::afte
 .tavern-flow-settings #tp_bench_result:empty {
     display: none;
 }
+
+/* -------------------------------------------------------------------------
+ * Motion: микро-анимации панели Tavern Flow
+ * Токены — только внутри своего контейнера, не на :root.
+ * ---------------------------------------------------------------------- */
+.tavern-flow-settings {
+    --tp-dur-fast: 160ms;
+    --tp-dur-base: 240ms;
+    --tp-ease-out: cubic-bezier(.22, 1, .36, 1);
+    --tp-ease-spring: cubic-bezier(.34, 1.56, .64, 1);
+}
+
+/* 1) Кнопка «Замерить»: squish + иконка-кольцо, превращающаяся в галочку/крестик */
+.tavern-flow-settings #tp_bench {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: transform var(--tp-dur-base) var(--tp-ease-spring), filter var(--tp-dur-fast) ease;
+}
+.tavern-flow-settings #tp_bench:hover {
+    transform: translateY(-1px);
+}
+.tavern-flow-settings #tp_bench:active {
+    transform: scale(.94, .9);
+    transition-duration: 90ms;
+}
+.tavern-flow-settings #tp_bench:disabled {
+    transform: none;
+}
+.tavern-flow-settings #tp_bench .tp-btn-ico {
+    display: inline-flex;
+    width: 16px;
+    height: 16px;
+    flex: 0 0 16px;
+    position: relative;
+    transform-origin: 50% 50%;
+}
+.tavern-flow-settings #tp_bench .tp-btn-ico svg {
+    width: 16px;
+    height: 16px;
+    overflow: visible;
+}
+.tavern-flow-settings #tp_bench .tp-btn-ico circle,
+.tavern-flow-settings #tp_bench .tp-btn-ico path {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    opacity: 0;
+    transition: opacity 120ms ease;
+}
+.tavern-flow-settings #tp_bench .tp-ring {
+    opacity: .22;
+    stroke-dasharray: 38 54;
+}
+.tavern-flow-settings #tp_bench .tp-check,
+.tavern-flow-settings #tp_bench .tp-x {
+    stroke-dasharray: 22;
+    stroke-dashoffset: 22;
+    transition: opacity 120ms ease, stroke-dashoffset 0ms linear 0ms;
+}
+.tavern-flow-settings #tp_bench[data-state="busy"] .tp-ring {
+    opacity: 1;
+    animation: tp-ring-spin .85s linear infinite;
+    transform-origin: 12px 12px;
+}
+.tavern-flow-settings #tp_bench[data-state="done"] .tp-ring,
+.tavern-flow-settings #tp_bench[data-state="error"] .tp-ring {
+    opacity: 0;
+}
+.tavern-flow-settings #tp_bench[data-state="done"] .tp-check {
+    opacity: 1;
+    stroke-dashoffset: 0;
+    transition: opacity 120ms ease, stroke-dashoffset 240ms var(--tp-ease-out);
+}
+.tavern-flow-settings #tp_bench[data-state="done"] .tp-btn-ico {
+    animation: tp-ico-pop 320ms var(--tp-ease-spring);
+}
+.tavern-flow-settings #tp_bench[data-state="error"] .tp-x {
+    opacity: 1;
+    stroke-dashoffset: 0;
+    color: #ff7b7b;
+    transition: opacity 120ms ease, stroke-dashoffset 240ms var(--tp-ease-out);
+}
+.tavern-flow-settings #tp_bench[data-state="error"] .tp-btn-ico {
+    animation: tp-ico-shake 260ms ease;
+}
+@keyframes tp-ring-spin {
+    to { transform: rotate(360deg); }
+}
+@keyframes tp-ico-pop {
+    0% { transform: scale(.7); }
+    55% { transform: scale(1.18); }
+    100% { transform: scale(1); }
+}
+@keyframes tp-ico-shake {
+    0%, 100% { transform: translateX(0); }
+    25% { transform: translateX(-2px); }
+    75% { transform: translateX(2px); }
+}
+
+/* Свечение результата замера (края блока) */
+.tavern-flow-settings #tp_bench_result {
+    position: relative;
+    border: 1px solid rgba(180, 170, 255, 0.18);
+    transition: border-color var(--tp-dur-base) ease;
+}
+.tavern-flow-settings #tp_bench_result.tp-fresh {
+    border-color: rgba(180, 170, 255, 0.55);
+    animation: tp-result-in 420ms var(--tp-ease-out);
+}
+@keyframes tp-result-in {
+    from { opacity: .35; transform: translateY(4px); }
+    to { opacity: 1; transform: none; }
+}
+
+/* Чекбоксы и подсказки: мягкий focus-visible */
+.tavern-flow-settings input:focus-visible,
+.tavern-flow-settings .menu_button:focus-visible,
+.tavern-flow-settings .inline-drawer-header:focus-visible {
+    outline: 2px solid rgba(180, 170, 255, 0.75);
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .tavern-flow-settings,
+    .tavern-flow-settings * {
+        transition-duration: .01ms !important;
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+    }
+    .tavern-flow-settings #tp_bench:hover,
+    .tavern-flow-settings #tp_bench:active,
+    .tavern-flow-settings #tp_bench .tp-btn-ico {
+        transform: none !important;
+    }
+    .tavern-flow-settings #tp_bench[data-state="busy"] .tp-ring {
+        animation: none !important;
+    }
+}

@@ -16,8 +16,8 @@ import { extension_settings, getContext } from '../../../extensions.js';
 import { saveSettingsDebounced } from '../../../../script.js';
 
 const MODULE_NAME = 'tavern-flow';
-const EXT_VERSION = '0.1.0';
-const EXT_BUILD = 2;
+const EXT_VERSION = '0.2.0';
+const EXT_BUILD = 3;
 
 const defaultSettings = Object.freeze({
     enabled: true,
@@ -29,9 +29,10 @@ const BODY_ON = 'tavern-flow-on';
 const BODY_CV = 'tavern-flow-cv';
 const BODY_PAUSE = 'tavern-flow-pause';
 const OFFSCREEN_CLASS = 'tavern-flow-offscreen';
-// Запас за пределами вьюпорта: сообщение «оживает» до того, как попадёт в кадр,
-// поэтому пользователь не видит задержки.
-const ROOT_MARGIN = '600px 0px 600px 0px';
+// Зона паузы: сообщение оживает чуть заранее, но анимации за 150px от экрана
+// уже не крутятся. content-visibility работает независимо от JS.
+const PAUSE_MARGIN = '180px 0px 180px 0px';
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 
 const state = {
     observer: null,
@@ -39,10 +40,37 @@ const state = {
     mutationObserverObservedChat: null,
     observed: new WeakSet(),
     pausedMedia: new WeakMap(),
+    pausedAnimations: new WeakMap(),
+    trackedAnimations: new WeakMap(),
+    visibilitySubs: new Set(),
+    reducedMotion: null,
     rafId: 0,
     statsTimer: 0,
     ready: false,
 };
+
+function prefersReducedMotion() {
+    if (!state.reducedMotion) {
+        try { state.reducedMotion = window.matchMedia(REDUCED_MOTION_QUERY); } catch { /* ignore */ }
+    }
+    return !!state.reducedMotion?.matches;
+}
+
+function getMesFor(el) {
+    if (!el) return null;
+    if (el.classList?.contains('mes')) return el;
+    return el.closest ? el.closest('.mes') : null;
+}
+
+function emitVisibility(mes, visible) {
+    const detail = { mes, visible };
+    try {
+        document.dispatchEvent(new CustomEvent('tavern-flow:visibility', { detail }));
+    } catch { /* ignore */ }
+    for (const cb of state.visibilitySubs) {
+        try { cb(detail); } catch (err) { console.warn('Tavern Flow: visibility callback failed', err); }
+    }
+}
 
 function getSettings() {
     if (!extension_settings[MODULE_NAME] || typeof extension_settings[MODULE_NAME] !== 'object') {
@@ -78,9 +106,13 @@ function onIntersect(entries) {
         if (entry.isIntersecting) {
             mes.classList.remove(OFFSCREEN_CLASS);
             resumeMessageMedia(mes);
+            resumeMessageAnimations(mes);
+            emitVisibility(mes, true);
         } else {
             mes.classList.add(OFFSCREEN_CLASS);
             pauseMessageMedia(mes);
+            pauseMessageAnimations(mes);
+            emitVisibility(mes, false);
         }
     }
 }
@@ -104,7 +136,7 @@ function ensureObservers() {
     if (!state.observer) {
         state.observer = new IntersectionObserver(onIntersect, {
             root: null,
-            rootMargin: ROOT_MARGIN,
+            rootMargin: PAUSE_MARGIN,
             threshold: 0,
         });
     }
@@ -132,6 +164,8 @@ function unobserveMessage(mes) {
     if (state.observer) state.observer.unobserve(mes);
     state.observed.delete(mes);
     state.pausedMedia.delete(mes);
+    state.pausedAnimations.delete(mes);
+    state.trackedAnimations.delete(mes);
     mes.classList.remove(OFFSCREEN_CLASS);
 }
 
@@ -166,12 +200,98 @@ function resumeMessageMedia(mes) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Пауза WAAPI-анимаций и transitions (getAnimations)
+// ---------------------------------------------------------------------------
+
+function collectMessageAnimations(mes) {
+    const list = [];
+    try {
+        // subtree:true — анимации на потомках и их псевдоэлементах;
+        // сам .mes тоже входит в выборку.
+        if (typeof mes.getAnimations === 'function') {
+            for (const anim of mes.getAnimations({ subtree: true })) list.push(anim);
+        }
+    } catch { /* getAnimations недоступен — работаем только с CSS-паузой */ }
+    return list;
+}
+
+function pauseMessageAnimations(mes) {
+    if (prefersReducedMotion()) return;
+    const owned = state.trackedAnimations.get(mes);
+    const animations = collectMessageAnimations(mes);
+    if (owned) for (const anim of owned) animations.push(anim);
+    const paused = state.pausedAnimations.get(mes) || new Set();
+    for (const anim of animations) {
+        if (!anim || paused.has(anim)) continue;
+        try {
+            if (anim.playState === 'running') {
+                anim.pause();
+                paused.add(anim);
+            }
+        } catch { /* ignore */ }
+    }
+    if (paused.size) state.pausedAnimations.set(mes, paused);
+}
+
+function resumeMessageAnimations(mes) {
+    const paused = state.pausedAnimations.get(mes);
+    if (!paused) return;
+    state.pausedAnimations.delete(mes);
+    for (const anim of paused) {
+        try {
+            if (anim.playState === 'paused') anim.play().catch(() => { /* ignore */ });
+        } catch { /* ignore */ }
+    }
+}
+
+function trackAnimation(el, animation) {
+    const mes = getMesFor(el);
+    if (!mes || !animation) return animation;
+    let set = state.trackedAnimations.get(mes);
+    if (!set) {
+        set = new Set();
+        state.trackedAnimations.set(mes, set);
+    }
+    set.add(animation);
+    if (state.observer && state.observed.has(mes) && mes.classList.contains(OFFSCREEN_CLASS)) {
+        try {
+            if (animation.playState === 'running') {
+                animation.pause();
+                const paused = state.pausedAnimations.get(mes) || new Set();
+                paused.add(animation);
+                state.pausedAnimations.set(mes, paused);
+            }
+        } catch { /* ignore */ }
+    }
+    return animation;
+}
+
+function isOffscreen(el) {
+    const mes = getMesFor(el);
+    return !!mes && mes.classList.contains(OFFSCREEN_CLASS);
+}
+
+function onVisibility(cb) {
+    if (typeof cb === 'function') state.visibilitySubs.add(cb);
+    return () => state.visibilitySubs.delete(cb);
+}
+
+function offVisibility(cb) {
+    state.visibilitySubs.delete(cb);
+}
+
 function clearOffscreenState() {
+    const hadSubs = state.visibilitySubs;
     for (const mes of getMessageEls()) {
         mes.classList.remove(OFFSCREEN_CLASS);
         resumeMessageMedia(mes);
+        resumeMessageAnimations(mes);
     }
     state.pausedMedia = new WeakMap();
+    state.pausedAnimations = new WeakMap();
+    state.trackedAnimations = new WeakMap();
+    state.visibilitySubs = hadSubs;
 }
 
 function stopObservers() {
@@ -403,23 +523,58 @@ function renderBenchmark(result) {
         `пересчёт layout: avg ${result.layout.avgMs} мс · p95 ${result.layout.p95Ms} мс · max ${result.layout.maxMs} мс`;
 }
 
+const BENCH_BTN_HTML = `
+<span class="tp-btn-ico" aria-hidden="true">
+    <svg viewBox="0 0 24 24" focusable="false">
+        <circle class="tp-ring" cx="12" cy="12" r="8.5" />
+        <path class="tp-check" d="M7.5 12.5l3 3 6-6.5" />
+        <path class="tp-x" d="M8.5 8.5l7 7M15.5 8.5l-7 7" />
+    </svg>
+</span>
+<span class="tp-btn-label">Замерить</span>`;
+
+let benchResetTimer = 0;
+
+function setBenchState(stateName, result = null) {
+    const btn = document.getElementById('tp_bench');
+    if (!btn) return;
+    if (!btn.querySelector('.tp-btn-ico')) btn.innerHTML = BENCH_BTN_HTML;
+    const label = btn.querySelector('.tp-btn-label');
+    if (benchResetTimer) {
+        clearTimeout(benchResetTimer);
+        benchResetTimer = 0;
+    }
+    btn.dataset.state = stateName;
+    btn.disabled = stateName === 'busy';
+    btn.setAttribute('aria-busy', stateName === 'busy' ? 'true' : 'false');
+    if (label) {
+        label.textContent = stateName === 'busy' ? 'Считаю…' : 'Замерить';
+    }
+    const resultEl = document.getElementById('tp_bench_result');
+    if (resultEl) {
+        resultEl.classList.toggle('tp-fresh', stateName === 'done' || stateName === 'error');
+    }
+    if (stateName === 'done' || stateName === 'error') {
+        benchResetTimer = setTimeout(() => {
+            benchResetTimer = 0;
+            btn.dataset.state = 'idle';
+            resultEl?.classList.remove('tp-fresh');
+        }, 1100);
+    }
+}
+
 async function runBenchmarkFromUi() {
     const btn = document.getElementById('tp_bench');
-    if (btn) {
-        btn.disabled = true;
-        btn.dataset.originalText = btn.textContent;
-        btn.textContent = 'Считаю…';
-    }
+    setBenchState('busy');
+    let ok = false;
     try {
         const result = await benchmark();
+        ok = true;
         renderBenchmark(result);
         renderStats();
         return result;
     } finally {
-        if (btn) {
-            btn.disabled = false;
-            btn.textContent = btn.dataset.originalText || 'Замерить';
-        }
+        setBenchState(ok ? 'done' : 'error');
     }
 }
 
@@ -450,7 +605,7 @@ const SETTINGS_HTML = `
                 <label for="tp_pause">Пауза анимаций и медиа вне экрана</label>
             </div>
             <div class="tp-row">
-                <button type="button" id="tp_bench" class="menu_button">Замерить</button>
+                <button type="button" id="tp_bench" class="menu_button" data-state="idle">${BENCH_BTN_HTML}</button>
             </div>
             <div id="tp_stats"></div>
             <div id="tp_bench_result"></div>
@@ -567,6 +722,13 @@ window.TavernFlow = {
     getSettings: () => ({ ...getSettings() }),
     stats: collectStats,
     benchmark,
+    /** Видимо ли сообщение (или элемент внутри сообщения) сейчас. */
+    isOffscreen,
+    /** Подписка на видимость сообщений: cb({ mes, visible }). Возвращает функцию отписки. */
+    onVisibility,
+    offVisibility,
+    /** Зарегистрировать WAAPI-анимацию внутри .mes, чтобы она паузилась вне экрана. */
+    track: trackAnimation,
     refresh: () => {
         applySettings();
         return collectStats();
@@ -596,6 +758,7 @@ jQuery(async () => {
         syncUiFromSettings();
         wireEvents();
         applySettings();
+        window.dispatchEvent(new CustomEvent('tavern-flow:ready', { detail: { version: EXT_VERSION, build: EXT_BUILD } }));
         console.info(`Tavern Flow v${EXT_VERSION} build ${EXT_BUILD} loaded`);
     } catch (err) {
         console.error('Tavern Flow: ошибка запуска', err);

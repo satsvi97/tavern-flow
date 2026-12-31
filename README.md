@@ -38,20 +38,50 @@
 ## Версия и номер билда
 
 В `index.js` — две константы: `EXT_VERSION` (семантическая версия, дублируется в `manifest.json`) и `EXT_BUILD` (номер билда).
-В заголовке панели настроек показывается `v0.1.0 · build 1`, в консоли — `Tavern Flow v0.1.0 build 1 loaded`, в API — `TavernFlow.version` и `TavernFlow.build`.
+В заголовке панели настроек показывается `v0.2.0 · build 3`, в консоли — `Tavern Flow v0.2.0 build 3 loaded`, в API — `TavernFlow.version` и `TavernFlow.build`.
 При каждом релизе/изменении увеличивать `EXT_BUILD` (и `EXT_VERSION` по необходимости).
 
 ## Публичное API (консоль / тесты)
 
 ```js
-TavernFlow.version                       // '0.1.0'
-TavernFlow.build                         // 1
+TavernFlow.version                       // '0.2.0'
+TavernFlow.build                         // 3
 TavernFlow.stats()                       // статистика текущего чата
 await TavernFlow.benchmark()             // замер: { scroll: {...}, layout: {...}, messages, domNodes, heapMB }
 TavernFlow.setEnabled(false/true)        // вкл/выкл всё
 TavernFlow.setFeature('contentVisibility', false)
 TavernFlow.setFeature('pauseOffscreen', false)
 TavernFlow.refresh()
+TavernFlow.isOffscreen(el)                // true, если .mes (или элемент внутри) вне зоны видимости
+TavernFlow.onVisibility(({ mes, visible }) => {})  // подписка; возвращает функцию отписки
+TavernFlow.offVisibility(cb)
+TavernFlow.track(el, animation)           // пауза/возобновление WAAPI-анимации вместе с сообщением
+```
+
+## Контракт видимости для расширений и тем (v0.2.0)
+
+Tavern Flow паузит всё, что находится внутри offscreen-сообщения (`.mes.tavern-flow-offscreen`,
+зона паузы — 180px за пределами вьюпорта):
+
+- CSS-анимации — `animation-play-state: paused` (включая псевдоэлементы);
+- WAAPI-анимации и transitions — через `mes.getAnimations({ subtree: true })`;
+- `<video>/<audio>` внутри сообщения;
+- анимации, зарегистрированные через `TavernFlow.track(el, animation)`.
+
+Правила для новых анимаций в сообщениях:
+
+- бесконечные анимации в `.mes` — только CSS `animation` или WAAPI, зарегистрированный через
+  `TavernFlow.track()`; никаких вечных `setInterval` без подписки на видимость;
+- анимации не должны менять геометрию `.mes` (иначе `content-visibility` и `contain-intrinsic-size`
+  дают скачки скроллбара); темы могут переопределить `contain-intrinsic-size` под свои карточки;
+- при `prefers-reduced-motion: reduce` анимации должны отключаться на стороне расширения/темы,
+  Tavern Flow не сканирует WAAPI в этом режиме.
+
+События для внешних подписчиков:
+
+```js
+document.addEventListener('tavern-flow:visibility', e => { e.detail.mes; e.detail.visible; });
+window.addEventListener('tavern-flow:ready', () => {});
 ```
 
 События SillyTavern, на которые подписывается расширение: `CHAT_CHANGED`, `MORE_MESSAGES_LOADED`, `MESSAGE_RECEIVED`, `MESSAGE_SENT`, `MESSAGE_EDITED`, `MESSAGE_SWIPED`, `MESSAGE_DELETED`, `MESSAGE_UPDATED`, `CHARACTER_MESSAGE_RENDERED`, `USER_MESSAGE_RENDERED`, `MESSAGE_FILE_EMBEDDED`.
