@@ -17,7 +17,7 @@ import { saveSettingsDebounced } from '../../../../script.js';
 
 const MODULE_NAME = 'tavern-flow';
 const EXT_VERSION = '0.2.0';
-const EXT_BUILD = 3;
+const EXT_BUILD = 4;
 
 const defaultSettings = Object.freeze({
     enabled: true,
@@ -583,7 +583,7 @@ async function runBenchmarkFromUi() {
 // ---------------------------------------------------------------------------
 
 const SETTINGS_HTML = `
-<div class="tavern-flow-settings">
+<div class="tavern-flow-settings" data-selena-ext="tavern-flow">
     <div class="inline-drawer">
         <div class="inline-drawer-toggle inline-drawer-header">
             <b>✦ TAVERN FLOW ✦</b>
@@ -662,7 +662,12 @@ function bindUi() {
 }
 
 function mountSettings() {
-    const container = document.getElementById('extensions_settings2') || document.getElementById('extensions_settings');
+    const holder = Array.from(document.querySelectorAll('#top-settings-holder'))
+        .find((h) => h.parentElement === document.body);
+    const extBtn = holder && Array.from(holder.children).find((c) => c.id === 'extensions-settings-button');
+    const container = (extBtn && extBtn.querySelector('#extensions_settings2'))
+        || document.getElementById('extensions_settings2')
+        || document.getElementById('extensions_settings');
     if (!container) {
         console.warn('Tavern Flow: контейнер настроек расширений не найден');
         return false;
