@@ -17,7 +17,7 @@ import { saveSettingsDebounced } from '../../../../script.js';
 
 const MODULE_NAME = 'tavern-flow';
 const EXT_VERSION = '0.2.0';
-const EXT_BUILD = 5;
+const EXT_BUILD = 6;
 
 const defaultSettings = Object.freeze({
     enabled: true,
@@ -584,14 +584,12 @@ async function runBenchmarkFromUi() {
 
 const SETTINGS_HTML = `
 <div class="tp-teaser" id="tp_teaser" data-selena-ext="tavern-flow">
-    <div class="tp-teaser-head">
+    <div class="tp-teaser-head shub-ext-head">
         <b>✦ TAVERN FLOW ✦</b>
-        <span class="opacity50p tp-version">v${EXT_VERSION} · build ${EXT_BUILD}</span>
+        <span class="tp-version shub-ext-ver">v${EXT_VERSION} · build ${EXT_BUILD}</span>
     </div>
-    <div class="tp-row">
-        <button type="button" id="tp_open_settings" class="menu_button">⚙ Настройки</button>
-    </div>
-    <div id="tp_teaser_state" class="tp-teaser-state"></div>
+    <button type="button" id="tp_open_settings" class="menu_button shub-ext-btn">⚙ Настройки</button>
+    <div id="tp_teaser_state" class="tp-teaser-state shub-ext-state"></div>
 </div>
 <dialog class="tavern-flow-settings tp-settings-dialog" id="tp_settings_dialog" aria-label="TAVERN FLOW — настройки">
     <div class="tp-dialog-head">
