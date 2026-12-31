@@ -17,7 +17,7 @@ import { saveSettingsDebounced } from '../../../../script.js';
 
 const MODULE_NAME = 'tavern-flow';
 const EXT_VERSION = '0.2.0';
-const EXT_BUILD = 4;
+const EXT_BUILD = 5;
 
 const defaultSettings = Object.freeze({
     enabled: true,
@@ -583,35 +583,44 @@ async function runBenchmarkFromUi() {
 // ---------------------------------------------------------------------------
 
 const SETTINGS_HTML = `
-<div class="tavern-flow-settings" data-selena-ext="tavern-flow">
-    <div class="inline-drawer">
-        <div class="inline-drawer-toggle inline-drawer-header">
-            <b>✦ TAVERN FLOW ✦</b>
-            <span class="opacity50p" style="font-size:0.8em">v${EXT_VERSION} · build ${EXT_BUILD}</span>
-            <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
-        </div>
-        <div class="inline-drawer-content">
-            <div class="tp-row">
-                <input type="checkbox" id="tp_enabled" />
-                <label for="tp_enabled">Включить оптимизацию</label>
-            </div>
-            <div class="tp-row">
-                <input type="checkbox" id="tp_cv" />
-                <label for="tp_cv">Не рендерить сообщения вне экрана</label>
-            </div>
-            <div class="tp-hint">content-visibility: auto — вид не меняется, старые сообщения просто не пересчитываются, пока не видны.</div>
-            <div class="tp-row">
-                <input type="checkbox" id="tp_pause" />
-                <label for="tp_pause">Пауза анимаций и медиа вне экрана</label>
-            </div>
-            <div class="tp-row">
-                <button type="button" id="tp_bench" class="menu_button" data-state="idle">${BENCH_BTN_HTML}</button>
-            </div>
-            <div id="tp_stats"></div>
-            <div id="tp_bench_result"></div>
-        </div>
+<div class="tp-teaser" id="tp_teaser" data-selena-ext="tavern-flow">
+    <div class="tp-teaser-head">
+        <b>✦ TAVERN FLOW ✦</b>
+        <span class="opacity50p tp-version">v${EXT_VERSION} · build ${EXT_BUILD}</span>
     </div>
+    <div class="tp-row">
+        <button type="button" id="tp_open_settings" class="menu_button">⚙ Настройки</button>
+    </div>
+    <div id="tp_teaser_state" class="tp-teaser-state"></div>
 </div>
+<dialog class="tavern-flow-settings tp-settings-dialog" id="tp_settings_dialog" aria-label="TAVERN FLOW — настройки">
+    <div class="tp-dialog-head">
+        <b>✦ TAVERN FLOW ✦</b>
+        <span class="opacity50p tp-version">v${EXT_VERSION} · build ${EXT_BUILD}</span>
+        <button type="button" id="tp_close_settings" class="tp-dialog-close" aria-label="Закрыть" title="Закрыть (Esc)">✕</button>
+    </div>
+    <div class="tp-dialog-body">
+        <div class="tp-row">
+            <input type="checkbox" id="tp_enabled" />
+            <label for="tp_enabled">Включить оптимизацию</label>
+        </div>
+        <div class="tp-row">
+            <input type="checkbox" id="tp_cv" />
+            <label for="tp_cv">Не рендерить сообщения вне экрана</label>
+        </div>
+        <div class="tp-hint">content-visibility: auto — вид не меняется, старые сообщения просто не пересчитываются, пока не видны.</div>
+        <div class="tp-row">
+            <input type="checkbox" id="tp_pause" />
+            <label for="tp_pause">Пауза анимаций и медиа вне экрана</label>
+        </div>
+        <div class="tp-row">
+            <button type="button" id="tp_bench" class="menu_button" data-state="idle">${BENCH_BTN_HTML}</button>
+        </div>
+        <div id="tp_stats"></div>
+        <div id="tp_bench_result"></div>
+        <div class="tp-sign">✦ сделано с любовью Selena ✦</div>
+    </div>
+</dialog>
 `;
 
 function syncUiFromSettings() {
@@ -624,6 +633,12 @@ function syncUiFromSettings() {
     if (pause) pause.checked = s.pauseOffscreen;
     if (cv) cv.disabled = !s.enabled;
     if (pause) pause.disabled = !s.enabled;
+    const teaser = document.getElementById('tp_teaser_state');
+    if (teaser) {
+        teaser.textContent = !s.enabled
+            ? 'выключено'
+            : ['включено', s.contentVisibility ? 'content-visibility' : null, s.pauseOffscreen ? 'пауза вне экрана' : null].filter(Boolean).join(' · ');
+    }
 }
 
 function bindUi() {
@@ -654,10 +669,25 @@ function bindUi() {
         runBenchmarkFromUi().catch(err => console.error('Tavern Flow: benchmark failed', err));
     });
 
-    // При открытии панели — обновить статистику, которая не считалась, пока она была скрыта.
-    document.querySelector('.tavern-flow-settings .inline-drawer-header')?.addEventListener('click', () => {
+    // Окно настроек: <dialog> с кнопкой открытия из компактной карточки.
+    const dialog = document.getElementById('tp_settings_dialog');
+    const openSettings = () => {
+        if (!dialog) return;
+        if (!dialog.open) {
+            if (typeof dialog.showModal === 'function') dialog.showModal();
+            else dialog.setAttribute('open', '');
+        }
         cancelPendingStats();
         setTimeout(updateStats, 80);
+    };
+    document.getElementById('tp_open_settings')?.addEventListener('click', openSettings);
+    document.getElementById('tp_close_settings')?.addEventListener('click', () => {
+        if (!dialog) return;
+        if (typeof dialog.close === 'function' && dialog.open) dialog.close();
+        else dialog.removeAttribute('open');
+    });
+    dialog?.addEventListener('click', (e) => {
+        if (e.target === dialog && typeof dialog.close === 'function') dialog.close();
     });
 }
 
@@ -675,7 +705,10 @@ function mountSettings() {
     if (document.getElementById('tp_enabled')) return true;
     const wrap = document.createElement('div');
     wrap.innerHTML = SETTINGS_HTML;
-    container.append(wrap.firstElementChild);
+    const teaser = wrap.querySelector('#tp_teaser');
+    const dialog = wrap.querySelector('#tp_settings_dialog');
+    if (teaser) container.append(teaser);
+    if (dialog) document.body.append(dialog);
     return true;
 }
 
